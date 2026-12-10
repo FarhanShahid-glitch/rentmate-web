@@ -30,6 +30,7 @@ def initialize():
     with sqlite3.connect(DB) as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,name TEXT,role TEXT,salt BLOB,hash BLOB);
+        CREATE TABLE IF NOT EXISTS recovery(email TEXT PRIMARY KEY,digest BLOB);
         CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT,expires REAL);
         CREATE TABLE IF NOT EXISTS listings(id TEXT PRIMARY KEY,owner TEXT,data TEXT);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,propertyId TEXT,owner TEXT,tenant TEXT,title TEXT,address TEXT,message TEXT,status TEXT, UNIQUE(propertyId,tenant));
@@ -60,12 +61,22 @@ def handle(db, path, data, token):
         if not EMAIL.fullmatch(email):
             raise Invalid("Enter a valid email such as name@example.pk.")
         user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        if path == "recovery":
-            raise Invalid("Email recovery is unavailable." if user else "No account with this email. Sign up first.")
         role = data.get("role")
         password = data.get("password")
         if role not in ("Tenant", "Landlord") or not isinstance(password, str) or not 8 <= len(password) <= 256 or not re.search(r"[0-9]", password):
             raise Invalid("Choose a valid role and an 8–256 character password containing a number.")
+        demo = email in (DEMO, "demo.tenant@rentmate.pk")
+        if path == "recovery":
+            if demo:
+                raise Invalid("The shared demo password is RentMate2026.")
+            code = field(data,"code",128)
+            digest = hashlib.sha256(code.encode()).digest()
+            if not db.execute("DELETE FROM recovery WHERE email=? AND digest=?", (email,digest)).rowcount:
+                raise Invalid("Email or recovery code is incorrect.")
+            salt = secrets.token_bytes(16)
+            db.execute("UPDATE users SET salt=?,hash=? WHERE email=?", (salt,hashed(password,salt),email))
+            db.execute("DELETE FROM sessions WHERE email=?", (email,))
+            return dict(role=user["role"])
         if path == "signup":
             if user:
                 raise Invalid("Email already registered. Please log in.", 409)
@@ -79,7 +90,10 @@ def handle(db, path, data, token):
             raise Invalid("Please use the " + user["role"] + " login.", 403)
         token = secrets.token_urlsafe(32)
         db.execute("INSERT INTO sessions VALUES(?,?,?)",(token,email,time.time()+86400))
-        return dict(token=token,name=user["name"])
+        code = secrets.token_hex(16)
+        issued = not demo and db.execute("INSERT OR IGNORE INTO recovery VALUES(?,?)",
+            (email,hashlib.sha256(code.encode()).digest())).rowcount
+        return dict(token=token,name=user["name"],recoveryCode=code if issued else None)
     user = db.execute("SELECT users.* FROM sessions JOIN users USING(email) WHERE token=? AND expires>?",(token,time.time())).fetchone()
     if not user:
         raise Invalid("Please log in again.", 401)

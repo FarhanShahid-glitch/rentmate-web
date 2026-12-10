@@ -525,9 +525,9 @@ function validateAuthForm(mode) {
     ee.textContent = "Enter a valid email address, such as name@example.com or name@example.pk."; ok = false;
   } else ee.textContent = "";
 
-  if (mode !== "S05") {
+  {
     const pe = document.getElementById("err-pwd");
-    if (pwd.length < 8 || !/\d/.test(pwd)) {
+    if (pwd.length < 8 || pwd.length > 256 || !/\d/.test(pwd)) {
       pe.textContent = "Password must be at least 8 characters and include a number."; ok = false;
     } else pe.textContent = "";
   }
@@ -547,7 +547,7 @@ function renderAuth(mode) {
         <button type="button" class="link-btn" onclick="go('${isForgot ? "S03" : "S01"}')">&lt; Back</button>
         <div>
           <h1 style="font-size:32px;font-weight:700;color:var(--navy)">${isSignUp ? "Create an Account" : isForgot ? "Recover or Reset Password" : "Welcome Back"}</h1>
-          <p style="font-size:16px;color:var(--text-sec);margin-top:4px">${isSignUp ? "Join RentMate to manage rent, rooms, and maintenance." : isForgot ? "Enter your email to check recovery options on this device." : mode === "S04" ? "Sign in to manage your properties and tenants." : "Sign in to your RentMate tenant portal."}</p>
+          <p style="font-size:16px;color:var(--text-sec);margin-top:4px">${isSignUp ? "Join RentMate to manage rent, rooms, and maintenance." : isForgot ? "Enter your registered email, saved recovery code and new password. For either shared demo account, use RentMate2026." : mode === "S04" ? "Sign in to manage your properties and tenants." : "Sign in to your RentMate tenant portal."}</p>
         </div>
 
         ${!isForgot ? `
@@ -574,22 +574,21 @@ function renderAuth(mode) {
           <div class="field-error" id="err-email"></div>
         </div>
 
-        ${!isForgot ? `
+        ${isForgot ? '<label>Recovery code<input id="auth-code" class="input" autocomplete="off" spellcheck="false" /></label>' : ""}
           <div class="field">
-            <label class="field-label" for="auth-pwd">Password</label>
+            <label class="field-label" for="auth-pwd">${isForgot ? "New password" : "Password"}</label>
             <div class="input-wrap">
               <input class="input" id="auth-pwd" type="password" oninput="validateAuthForm('${mode}')" />
               <button type="button" class="pwd-toggle" onclick="togglePwd('auth-pwd', this)">Show</button>
             </div>
             <div class="field-error" id="err-pwd"></div>
           </div>
-        ` : ""}
 
-        ${!isSignUp && !isForgot ? `<div><button type="button" class="link-btn" onclick="go('S05')">Recover or Reset password</button></div>` : ""}
+        ${!isSignUp && !isForgot ? `<div><button type="button" class="link-btn" onclick="go('S05')">Forgot password?</button></div>` : ""}
 
         ${!isSignUp && !isForgot ? `<p class="sub-box">Demo ${isTenant ? "tenant" : "landlord"} login<br>${isTenant ? DEMO_TENANT : DEMO_LANDLORD}<br>Password: RentMate2026</p>` : ""}
         <div id="auth-message" role="alert"></div>
-        <button type="submit" id="auth-submit" class="btn btn-primary btn-full">${isSignUp ? "Sign Up" : isForgot ? "Check recovery options" : "Login"}</button>
+        <button type="submit" id="auth-submit" class="btn btn-primary btn-full">${isSignUp ? "Sign Up" : isForgot ? "Reset password" : "Login"}</button>
 
         <div style="text-align:center;font-size:14px;color:var(--text-sec)">
           ${isSignUp ? `<button type="button" class="link-btn" onclick="go('S03')">Already have an account? Login</button>` : isForgot ? `<button type="button" class="link-btn" onclick="go('S03')">Back to Log In</button>` : `<button type="button" class="link-btn" onclick="go('S02')">Don't have an account? Sign up</button>`}
@@ -600,7 +599,7 @@ function renderAuth(mode) {
 }
 
 // IndexedDB enforces one normalized email across both roles and all tabs.
-async function accountRecord(email, registration) {
+async function accountRecord(email, registration, previous) {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open("rentmate-accounts", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("accounts", { keyPath: "email" });
@@ -611,13 +610,22 @@ async function accountRecord(email, registration) {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction("accounts", registration ? "readwrite" : "readonly");
       const store = tx.objectStore("accounts");
-      const request = registration ? store.add(registration) : store.get(email);
+      const request = registration && !previous ? store.add(registration) : store.get(email);
+      if (previous) request.onsuccess = () => {
+        const saved = request.result;
+        if (!saved || saved.hash !== previous.hash || saved.recoveryHash !== previous.recoveryHash) { tx.abort(); return; }
+        store.put(registration);
+      };
       tx.oncomplete = () => resolve(registration || request.result);
       tx.onabort = () => reject(tx.error || request.error);
     });
   } finally {
     db.close();
   }
+}
+
+function newRecoveryCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
 }
 
 async function passwordHash(password, salt) {
@@ -640,9 +648,16 @@ async function handleAuthSubmit(e, mode) {
   message.textContent = "";
   try {
     let record;
+    let issuedCode;
+    const code = form.querySelector("#auth-code")?.value.trim();
+    if (mode === "S05" && !code) { message.textContent = "Enter your saved recovery code."; return; }
     if (window.sharedRentMate) {
-      record = await api(({S02:"signup",S05:"recovery"})[mode] || "login", {email,password,role,name:form.querySelector("#auth-name")?.value.trim()});
+      record = await api(({S02:"signup",S05:"recovery"})[mode] || "login", {email,password,role,code,name:form.querySelector("#auth-name")?.value.trim()});
       if (!form.isConnected) return;
+      if (mode === "S05") {
+        go(record.role === "Landlord" ? "S04" : "S03"); showToast("Password reset. Log in with your new password."); return;
+      }
+      issuedCode = record.recoveryCode;
       sessionToken = record.token;
     } else {
     const demo = email === DEMO_TENANT || email === DEMO_LANDLORD;
@@ -655,12 +670,20 @@ async function handleAuthSubmit(e, mode) {
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const name = form.querySelector("#auth-name").value.trim();
       record = { email, role, name, salt, hash: await passwordHash(password, salt) };
+      issuedCode = newRecoveryCode();
+      record.recoveryHash = await passwordHash(issuedCode,salt);
       await accountRecord(email, record);
     } else if (!record) {
       message.textContent = "No account is registered with this email on this device. Sign up first.";
       return;
     } else if (mode === "S05") {
-      message.textContent = "This standalone app has no email recovery service.";
+      if (demo) { message.textContent = "The shared demo password is RentMate2026."; return; }
+      if (!record.recoveryHash || await passwordHash(code,record.salt) !== record.recoveryHash) {
+        message.textContent = "Email or recovery code is incorrect."; return;
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      await accountRecord(email,{...record,salt,hash:await passwordHash(password,salt),recoveryHash:null},record);
+      go(record.role === "Landlord" ? "S04" : "S03"); showToast("Password reset. Log in with your new password.");
       return;
     } else if (demo ? password !== "RentMate2026" : await passwordHash(password, record.salt) !== record.hash) {
       message.textContent = "Incorrect password. Please try again.";
@@ -668,9 +691,13 @@ async function handleAuthSubmit(e, mode) {
     } else if (record.role !== role) {
       message.textContent = "Please use the " + record.role + " login.";
       return;
+    } else if (!demo && !record.recoveryHash) {
+      issuedCode = newRecoveryCode();
+      await accountRecord(email,{...record,recoveryHash:await passwordHash(issuedCode,record.salt)},record);
     }
     }
     if (!form.isConnected) return;
+    if (issuedCode) window.prompt("Save your one-time password recovery code in a safe place. Copy it now, then press OK to continue.",issuedCode);
     account = { email, role };
     state = loadState();
     state.role = role;
