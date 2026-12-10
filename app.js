@@ -193,6 +193,18 @@ function getDefaultData() {
 }
 
 let account = null;
+let sharedListings = [];
+let pendingViewing = null;
+let sessionToken = "";
+async function api(action, data = {}) {
+  let response;
+  try {
+    response = await fetch("/api/" + action, {method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer " + sessionToken}, body:JSON.stringify(data)});
+  } catch { throw new Error("Cannot reach RentMate. Check your connection and try again."); }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Request failed. Please try again.");
+  return result;
+}
 let state = getDefaultData();
 let drawerOpen = false;
 let simulateError = new URLSearchParams(window.location.search).get("simulateError") === "1";
@@ -237,6 +249,7 @@ function badge(label, tone) {
 }
 
 function go(screen) {
+  if (screen === "S01") pendingViewing = null;
   state.screen = screen;
   drawerOpen = false;
   simulateError = false;
@@ -368,6 +381,9 @@ function renderNav(type, active) {
 
 function confirmLogout() {
   confirmAction("Confirm Log Out", "Are you sure you want to log out of your RentMate account?", "Log Out", () => {
+    if (window.sharedRentMate) api("logout").catch(() => {});
+    sessionToken = "";
+    viewingRequests = [];
     account = null;
     state = getDefaultData();
     go("S01");
@@ -383,7 +399,21 @@ function breadcrumbs(items) {
   `;
 }
 
+async function refreshPublicRooms() {
+  if (!window.sharedRentMate || state.screen !== "S01") return;
+  try {
+    const response = await fetch("/api/listings");
+    if (!response.ok) throw new Error();
+    const listings = await response.json();
+    if (state.screen !== "S01") return;
+    sharedListings = listings;
+    const section = document.getElementById("rooms");
+    if (section) section.outerHTML = roomCatalogue();
+  } catch { if (state.screen === "S01") showToast("Could not refresh listings. Reload to try again."); }
+}
+window.addEventListener("focus", refreshPublicRooms);
 function renderS01() {
+  refreshPublicRooms();
   const features = [
     ["📊", "Dashboard", "At-a-glance rent totals, pending dues, and open complaints."],
     ["🏢", "Property Management", "Organize buildings, addresses, and active rental units."],
@@ -402,6 +432,7 @@ function renderS01() {
           <div>
             ${badge("Trusted by landlords & tenants across Lahore", "info")}
             <h1 class="hero-title">Manage Rent and Tenants in one place</h1>
+            <a class="btn btn-secondary" href="#rooms">Browse properties</a>
             <p class="hero-desc">Track monthly rent payments, manage properties and rooms, and resolve tenant maintenance requests without messy spreadsheets or lost messages.</p>
             <div class="row-actions">
               <button type="button" class="btn btn-primary" onclick="go('S02')">Sign up</button>
@@ -412,6 +443,7 @@ function renderS01() {
         </div>
       </section>
 
+      ${roomCatalogue()}
       <section id="features" class="section-band">
         <div class="section-inner">
           <h2 class="section-heading">Features</h2>
@@ -489,8 +521,8 @@ function validateAuthForm(mode) {
     if (!name) { ne.textContent = "Please enter your full name."; ok = false; } else ne.textContent = "";
   }
   const ee = document.getElementById("err-email");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    ee.textContent = "Enter a valid email address, e.g. name@example.com."; ok = false;
+  if (!/^[A-Z0-9_%+'-]+(?:\.[A-Z0-9_%+'-]+)*@(?:[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?\.)+[A-Z]{2,63}$/i.test(email)) {
+    ee.textContent = "Enter a valid email address, such as name@example.com or name@example.pk."; ok = false;
   } else ee.textContent = "";
 
   if (mode !== "S05") {
@@ -555,6 +587,7 @@ function renderAuth(mode) {
 
         ${!isSignUp && !isForgot ? `<div><button type="button" class="link-btn" onclick="go('S05')">Recover or Reset password</button></div>` : ""}
 
+        ${!isSignUp && !isForgot ? `<p class="sub-box">Demo ${isTenant ? "tenant" : "landlord"} login<br>${isTenant ? DEMO_TENANT : DEMO_LANDLORD}<br>Password: RentMate2026</p>` : ""}
         <div id="auth-message" role="alert"></div>
         <button type="submit" id="auth-submit" class="btn btn-primary btn-full">${isSignUp ? "Sign Up" : isForgot ? "Check recovery options" : "Login"}</button>
 
@@ -606,7 +639,14 @@ async function handleAuthSubmit(e, mode) {
   button.disabled = true;
   message.textContent = "";
   try {
-    let record = await accountRecord(email);
+    let record;
+    if (window.sharedRentMate) {
+      record = await api(({S02:"signup",S05:"recovery"})[mode] || "login", {email,password,role,name:form.querySelector("#auth-name")?.value.trim()});
+      if (!form.isConnected) return;
+      sessionToken = record.token;
+    } else {
+    const demo = email === DEMO_TENANT || email === DEMO_LANDLORD;
+    record = demo ? { name: email === DEMO_TENANT ? "Sara Ahmed" : "Usman Malik", role: email === DEMO_TENANT ? "Tenant" : "Landlord" } : await accountRecord(email);
     if (mode === "S02") {
       if (record) {
         message.textContent = "This email is already registered. Log in with your existing account.";
@@ -622,12 +662,13 @@ async function handleAuthSubmit(e, mode) {
     } else if (mode === "S05") {
       message.textContent = "This standalone app has no email recovery service.";
       return;
-    } else if (await passwordHash(password, record.salt) !== record.hash) {
+    } else if (demo ? password !== "RentMate2026" : await passwordHash(password, record.salt) !== record.hash) {
       message.textContent = "Incorrect password. Please try again.";
       return;
     } else if (record.role !== role) {
       message.textContent = "Please use the " + record.role + " login.";
       return;
+    }
     }
     if (!form.isConnected) return;
     account = { email, role };
@@ -639,16 +680,152 @@ async function handleAuthSubmit(e, mode) {
       profile.initials = record.name.split(/\s+/).map(word => word[0]).slice(0, 2).join("").toUpperCase();
     }
     profile.email = email;
+    await refreshRequests();
     go(role === "Tenant" ? "S06" : "S14");
+    if (pendingViewing && role === "Tenant") {
+      openRoomModal(pendingViewing.id);
+      const input = document.getElementById("viewing-message");
+      if (input) input.value = pendingViewing.message;
+    }
+    pendingViewing = null;
   } catch (error) {
     account = null;
-    message.textContent = error.name === "ConstraintError"
+    message.textContent = window.sharedRentMate ? error.message : error.name === "ConstraintError"
       ? "This email is already registered. Log in with your existing account."
       : "Unable to access account data. Allow browser storage and open RentMate on localhost or HTTPS, then try again.";
   } finally {
     delete form.dataset.busy;
     if (form.isConnected) validateAuthForm(mode);
   }
+}
+
+const DEMO_TENANT = "demo.tenant@rentmate.pk";
+const DEMO_LANDLORD = "demo.landlord@rentmate.pk";
+let viewingRequests = [];
+
+function availableRooms() {
+  const rooms = getDefaultData().roomsNearYou.map(room => ({...room, owner: DEMO_LANDLORD}));
+  if (window.sharedRentMate) return sharedListings.map(p => ({
+    id:p.id, owner:p.owner, title:p.name, distance:p.address, rent:p.totalRooms + " rooms", facilities:p.type,
+    rating:"No reviews yet", reviews:[], image:"prop-1.webp"
+  })).concat(rooms);
+  const prefix = STORAGE_KEY + ":";
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(prefix)) continue;
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (saved.role !== "Landlord") continue;
+    for (const p of saved.properties || []) {
+      if (!/^p[0-9a-f-]{5,}$/i.test(p.id) || p.occupied >= p.totalRooms) continue;
+      rooms.unshift({ id: p.id, owner: key.slice(prefix.length), title: p.name, distance: p.address,
+        facilities: p.type, rent: (p.totalRooms - p.occupied) + " rooms available", rating: "No reviews yet",
+        reviews: [], image: "prop-1.webp" });
+    }
+  }
+  return rooms;
+}
+
+function requestDatabase() {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("rentmate-viewings", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("requests", {keyPath: "id"});
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+}
+
+async function requestTransaction(mode, action) {
+  const db = await requestDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("requests", mode);
+      const result = action(tx.objectStore("requests"));
+      tx.oncomplete = () => resolve(result.result);
+      tx.onabort = () => reject(tx.error || new Error("Request could not be saved."));
+    });
+  } finally { db.close(); }
+}
+
+async function refreshRequests() {
+  const current = account;
+  if (window.sharedRentMate) {
+    const data = await api("housing");
+    if (current !== account) return;
+    sharedListings = data.listings;
+    viewingRequests = data.requests;
+    if (current.role === "Landlord") state.properties = sharedListings.filter(p => p.owner === current.email).map(p => ({
+      ...p, occupied:0, status:"Active",image:"prop-1.webp",
+      rooms:Array.from({length:p.totalRooms}, (_,i) => ({name:"Room "+(i+1),tenant:"Available for rent",status:"Vacant"}))
+    })).concat(getDefaultData().properties);
+    return;
+  }
+  const all = await requestTransaction("readonly", store => store.getAll());
+  if (current === account) viewingRequests = all.filter(r => current && (current.role === "Tenant" ? r.tenant : r.owner) === current.email);
+}
+
+const viewingUpdates = typeof BroadcastChannel === "function" ? new BroadcastChannel("rentmate-viewing-updates") : null;
+async function refreshHousing() {
+  if (!account) return;
+  try {
+    await refreshRequests();
+    if (["S06","S12","S14","S24"].includes(state.screen)) render();
+  } catch { showToast("Could not refresh housing requests. Please try again."); }
+}
+if (viewingUpdates) viewingUpdates.onmessage = refreshHousing;
+if (window.sharedRentMate) setInterval(() => {
+  if (!document.hidden && ["S06","S12","S14","S24"].includes(state.screen) && !document.getElementById("modal-root").firstElementChild) refreshHousing();
+}, 5000);
+window.addEventListener("storage", refreshHousing);
+window.addEventListener("focus", refreshHousing);
+
+async function sendViewing(id) {
+  if (!account) {
+    pendingViewing = {id, message: document.getElementById("viewing-message").value};
+    closeModal(); state.role = "Tenant"; go("S03");
+    showToast("Log in or sign up as a tenant to request this viewing."); return;
+  }
+  if (account.role !== "Tenant") { showToast("Use a tenant account to request a viewing."); return; }
+  try {
+    const room = availableRooms().find(r => r.id === id);
+    if (!room) { closeModal(); await refreshHousing(); showToast("This property is no longer available."); return; }
+    const message = document.getElementById("viewing-message").value.trim();
+    if (message.length > 500) { showToast("Keep your message within 500 characters."); return; }
+    const request = {id: JSON.stringify([room.owner,id,account.email]), propertyId: id,
+      owner: room.owner, tenant: account.email, title: room.title, address: room.distance, message, status: "Pending"};
+    if (window.sharedRentMate) await api("request", {propertyId:id,message});
+    else await requestTransaction("readwrite", store => store.add(request));
+    closeModal(); await refreshHousing(); viewingUpdates?.postMessage("changed");
+    showToast("Viewing request sent.");
+  } catch (err) { showToast(window.sharedRentMate ? err.message : err.name === "ConstraintError" ? "You already requested this viewing." : "Could not send your request. Please try again."); }
+}
+
+async function acceptViewing(button) {
+  const id = button.dataset.id;
+  if (account?.role !== "Landlord") return;
+  const owner = account.email;
+  try {
+    if (window.sharedRentMate) await api("accept",{id});
+    else await requestTransaction("readwrite", store => {
+      const get = store.get(id);
+      get.onsuccess = () => {
+        const r = get.result;
+        if (!r || r.owner !== owner || r.status !== "Pending" || !availableRooms().some(p => p.id === r.propertyId && p.owner === owner)) {
+          store.transaction.abort(); return;
+        }
+        store.put({...r, status: "Accepted"});
+      };
+      return get;
+    });
+    await refreshHousing(); viewingUpdates?.postMessage("changed"); showToast("Viewing accepted. Tenant notified.");
+  } catch { showToast("Unable to accept. Check that the listing and request are still available."); }
+}
+
+function requestSection(landlord) {
+  return `<section class="card stack-md"><h2>Viewing requests</h2>${viewingRequests.length ? viewingRequests.map(r => `
+    <div class="list-row"><div><strong>${esc(r.title)}</strong><p>${esc(r.address)}</p>
+    ${landlord ? `<p>Requested by ${esc(r.tenant)}</p>` : r.status === "Accepted" ? "<p>Your landlord accepted your viewing request.</p>" : ""}
+    ${r.message ? `<p>${esc(r.message)}</p>` : ""}</div>${badge(r.status)}
+    ${landlord && r.status === "Pending" ? `<button class="btn btn-primary btn-sm" data-id="${esc(r.id)}" onclick="acceptViewing(this)">Accept viewing</button>` : ""}</div>`).join("") : "<p>No viewing requests yet.</p>"}</section>`;
 }
 
 function renderS06() {
@@ -683,6 +860,7 @@ function renderS06() {
         </div>
       </section>
 
+      ${requestSection(false)}
       <section class="grid-3">
         <div class="card card-compact clickable-card" onclick="go('S08')">
           <h3 style="font-size:20px;color:var(--navy);margin-bottom:8px">Recent Payments</h3>
@@ -698,13 +876,19 @@ function renderS06() {
         </div>
       </section>
 
-      <section class="stack-md">
+      ${roomCatalogue()}
+    </main>
+  `;
+}
+
+function roomCatalogue() {
+  return `      <section id="rooms" class="container stack-md">
         <div class="page-header">
           <h2 style="font-size:28px;font-weight:600;color:var(--navy)">Available Rooms Near You</h2>
-          <span style="font-size:14px;color:var(--text-sec)">Lahore • Verified listings</span>
+          <span style="font-size:14px;color:var(--text-sec)"></span>
         </div>
         <div class="grid-3">
-          ${state.roomsNearYou.map(r => `
+          ${availableRooms().map(r => `
             <article class="room-card">
               <img src="${r.image}" alt="${esc(r.title)}" />
               <div class="room-card-body">
@@ -720,14 +904,12 @@ function renderS06() {
             </article>
           `).join("")}
         </div>
-      </section>
-    </main>
-  `;
+      </section>`;
 }
 
 function openRoomModal(id) {
-  const r = state.roomsNearYou.find(x => x.id === id);
-  if (!r) return;
+  const r = availableRooms().find(x => x.id === id);
+  if (!r) { showToast("This property is no longer available."); return; }
   openModal(`
     <div class="stack-md">
       <img src="${r.image}" alt="${esc(r.title)}" style="width:100%;height:190px;object-fit:cover;border-radius:12px" />
@@ -740,9 +922,10 @@ function openRoomModal(id) {
         <strong style="font-size:14px;color:var(--navy)">Tenant Reviews (${esc(r.rating)})</strong>
         ${r.reviews.map(rv => `<div style="font-size:14px;color:var(--text-sec)"><strong>${esc(rv.author)}:</strong> ${esc(rv.text)}</div>`).join("")}
       </div>
+      <label>Message to landlord (optional)<textarea class="input" id="viewing-message" maxlength="500" placeholder="Preferred viewing time or a question"></textarea></label>
       <div class="row-actions" style="justify-content:flex-end">
         <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal()">Close</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="closeModal(); showToast('Viewing request sent to landlord!')">Request Viewing</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="sendViewing('${r.id}')">Request Viewing</button>
       </div>
     </div>
   `);
@@ -934,6 +1117,7 @@ function renderNotifications(isLandlord) {
         <button type="button" class="btn btn-secondary" onclick="markAllRead(${isLandlord})">Mark All as Read</button>
       </div>
       <div class="stack-sm">
+        ${requestSection(isLandlord)}
         ${list.map(n => `<div class="card card-compact page-header"><div><h2 style="font-size:16px;color:var(--navy)">${esc(n.title)}</h2><p style="font-size:14px;color:var(--text-sec)">${esc(n.body)}</p></div>${badge(n.status)}</div>`).join("")}
       </div>
     </main>
@@ -1030,6 +1214,7 @@ function renderS14() {
           <button type="button" class="btn btn-primary btn-sm" onclick="go('S22')">Record Rent Payment</button>
         </div>
       </div>
+      ${requestSection(true)}
       <input class="search-bar" placeholder="Search properties, rooms, tenants, rent records" value="${esc(state.searchDashboard)}" oninput="state.searchDashboard=this.value;render()" />
       <div class="grid-3">
         <div class="card card-compact"><div style="font-size:14px;color:var(--text-sec)">Rent Collected</div><div style="font-size:26px;font-weight:700;color:var(--success);margin:6px 0">Rs. 485,000</div></div>
@@ -1102,6 +1287,13 @@ function renderS16() {
 function removePropertyWithUndo(id) {
   const removed = state.properties.find(x => x.id === id);
   if (!removed) return;
+  if (window.sharedRentMate && sharedListings.some(p => p.id === id)) {
+    confirmAction("Remove Property?", removed.name, "Remove", async () => {
+      try { await api("remove",{id}); await refreshRequests(); go("S15"); showToast("Property removed."); }
+      catch (error) { showToast(error.message); }
+    }, true);
+    return;
+  }
   confirmAction("Remove Property?", `Are you sure you want to remove "${removed.name}"?`, "Remove", () => {
     state.properties = state.properties.filter(x => x.id !== id);
     saveState();
@@ -1124,17 +1316,22 @@ function renderS17() {
         <div class="field"><label class="field-label" for="np-name">Property Name</label><input class="input" id="np-name" required placeholder="e.g. Bahria Heights" /></div>
         <div class="field"><label class="field-label" for="np-addr">Address</label><input class="input" id="np-addr" required placeholder="Street, Block, City" /></div>
         <div class="field"><label class="field-label" for="np-type">Property Type</label><input class="input" id="np-type" required value="Apartment Building" /></div>
-        <div class="field"><label class="field-label" for="np-rooms">Number of Rooms</label><input class="input" id="np-rooms" type="number" min="1" required value="6" /></div>
+        <div class="field"><label class="field-label" for="np-rooms">Number of Rooms</label><input class="input" id="np-rooms" type="number" min="1" max="1000" required value="6" /></div>
         <div class="row-actions"><button type="submit" class="btn btn-primary">Save Property</button><button type="button" class="btn btn-secondary" onclick="go('S15')">Cancel</button></div>
       </form>
     </main>
   `;
 }
 
-function saveProperty(e) {
+async function saveProperty(e) {
   e.preventDefault();
-  state.properties.unshift({
-    id: "p" + Date.now(),
+  const value = id => document.getElementById(id).value.trim();
+  const count = Number(value("np-rooms"));
+  if (!account || account.role !== "Landlord" || !["np-name","np-addr","np-type"].every(id => value(id)) || !Number.isSafeInteger(count) || count < 1 || count > 1000) {
+    showToast("Enter a property name, address, type and 1–1000 rooms."); return;
+  }
+  const property = {
+    id: "p" + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,"0")).join(""),
     name: document.getElementById("np-name").value.trim(),
     address: document.getElementById("np-addr").value.trim(),
     type: document.getElementById("np-type").value.trim(),
@@ -1142,9 +1339,26 @@ function saveProperty(e) {
     occupied: 0,
     status: "Active",
     image: "prop-1.webp",
-    rooms: [{ name: "Room 1", tenant: "Available for rent", status: "Vacant" }],
-  });
-  saveState();
+    rooms: Array.from({length: count}, (_, i) => ({ name: "Room " + (i + 1), tenant: "Available for rent", status: "Vacant" })),
+  };
+  if (e.currentTarget.dataset.busy) return;
+  const form = e.currentTarget;
+  form.dataset.busy = "1";
+  if (window.sharedRentMate) {
+    try {
+      await api("publish",{name:property.name,address:property.address,type:property.type,totalRooms:count});
+      await refreshRequests(); go("S15"); showToast("Property published.");
+    } catch (error) { showToast(error.message); }
+    finally { delete form.dataset.busy; }
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY + ":" + account.email, JSON.stringify({...state, properties: [property, ...state.properties]}));
+  } catch {
+    delete form.dataset.busy;
+    showToast("Could not publish the property. Check browser storage and try again."); return;
+  }
+  state.properties.unshift(property);
   showToast("Property saved!");
   go("S15");
 }
