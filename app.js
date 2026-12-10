@@ -793,39 +793,67 @@ async function sendViewing(id) {
     const request = {id: JSON.stringify([room.owner,id,account.email]), propertyId: id,
       owner: room.owner, tenant: account.email, title: room.title, address: room.distance, message, status: "Pending"};
     if (window.sharedRentMate) await api("request", {propertyId:id,message});
-    else await requestTransaction("readwrite", store => store.add(request));
+    else await requestTransaction("readwrite", store => {
+      const previous = store.get(request.id);
+      previous.onsuccess = () => {
+        if (previous.result?.status === "Cancelled") store.put(request);
+        else store.add(request);
+      };
+      return previous;
+    });
     closeModal(); await refreshHousing(); viewingUpdates?.postMessage("changed");
     showToast("Viewing request sent.");
   } catch (err) { showToast(window.sharedRentMate ? err.message : err.name === "ConstraintError" ? "You already requested this viewing." : "Could not send your request. Please try again."); }
 }
 
-async function acceptViewing(button) {
+function viewingDecision(button, cancel) {
   const id = button.dataset.id;
-  if (account?.role !== "Landlord") return;
-  const owner = account.email;
-  try {
-    if (window.sharedRentMate) await api("accept",{id});
-    else await requestTransaction("readwrite", store => {
-      const get = store.get(id);
-      get.onsuccess = () => {
-        const r = get.result;
-        if (!r || r.owner !== owner || r.status !== "Pending" || !availableRooms().some(p => p.id === r.propertyId && p.owner === owner)) {
-          store.transaction.abort(); return;
-        }
-        store.put({...r, status: "Accepted"});
-      };
-      return get;
-    });
-    await refreshHousing(); viewingUpdates?.postMessage("changed"); showToast("Viewing accepted. Tenant notified.");
-  } catch { showToast("Unable to accept. Check that the listing and request are still available."); }
+  const request = viewingRequests.find(r => r.id === id);
+  if (!request) return;
+  openModal(`<form class="stack-md" id="viewing-decision"><h2>${cancel ? "Cancel viewing?" : "Accept viewing"}</h2>
+    <p>${esc(request.title)} · ${esc(request.address)}</p>
+    ${cancel ? "<p>Both accounts will see this viewing as cancelled.</p>" : '<label>Message to tenant (optional)<textarea class="input" name="reply" maxlength="500" placeholder="e.g. Saturday at 3 pm, meet at the main entrance"></textarea></label>'}
+    <p role="alert"></p><div class="row-actions"><button class="btn btn-secondary" type="button" onclick="closeModal()">Back</button>
+    <button class="btn btn-primary" type="submit">${cancel ? "Confirm cancellation" : "Confirm acceptance"}</button></div></form>`);
+  const form = document.getElementById("viewing-decision");
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const reply = form.elements.reply?.value.trim() || "";
+    try {
+      if (window.sharedRentMate) await api(cancel ? "cancel" : "accept", {id,reply});
+      else await requestTransaction("readwrite", store => {
+        const get = store.get(id);
+        get.onsuccess = () => {
+          const r = get.result;
+          const owner = account?.role === "Landlord" && account.email === r?.owner;
+          const tenant = account?.role === "Tenant" && account.email === r?.tenant;
+          const allowed = cancel ? (owner || tenant) && ["Pending","Accepted"].includes(r?.status)
+            : owner && r.status === "Pending" && availableRooms().some(p => p.id === r.propertyId && p.owner === r.owner);
+          if (!allowed) { store.transaction.abort(); return; }
+          store.put(cancel ? {...r,status:"Cancelled"} : {...r,reply,status:"Accepted"});
+        };
+        return get;
+      });
+      closeModal(); await refreshHousing(); viewingUpdates?.postMessage("changed");
+      showToast(cancel ? "Viewing cancelled." : "Viewing accepted. Tenant notified.");
+    } catch (error) {
+      form.querySelector('[role="alert"]').textContent = window.sharedRentMate ? error.message : "Unable to update this request. Refresh and check its status.";
+      submit.disabled = false;
+    }
+  };
 }
 
 function requestSection(landlord) {
   return `<section class="card stack-md"><h2>Viewing requests</h2>${viewingRequests.length ? viewingRequests.map(r => `
     <div class="list-row"><div><strong>${esc(r.title)}</strong><p>${esc(r.address)}</p>
     ${landlord ? `<p>Requested by ${esc(r.tenant)}</p>` : r.status === "Accepted" ? "<p>Your landlord accepted your viewing request.</p>" : ""}
-    ${r.message ? `<p>${esc(r.message)}</p>` : ""}</div>${badge(r.status)}
-    ${landlord && r.status === "Pending" ? `<button class="btn btn-primary btn-sm" data-id="${esc(r.id)}" onclick="acceptViewing(this)">Accept viewing</button>` : ""}</div>`).join("") : "<p>No viewing requests yet.</p>"}</section>`;
+    ${r.message ? `<p>${esc(r.message)}</p>` : ""}
+    ${r.reply ? `<p><strong>Landlord’s message</strong> ${esc(r.reply)}</p>` : ""}</div>${badge(r.status)}
+    ${landlord && r.status === "Pending" ? `<button class="btn btn-primary btn-sm" data-id="${esc(r.id)}" onclick="viewingDecision(this,false)">Accept viewing</button>` : ""}
+    ${["Pending","Accepted"].includes(r.status) ? `<button class="btn btn-secondary btn-sm" data-id="${esc(r.id)}" onclick="viewingDecision(this,true)">Cancel viewing</button>` : ""}</div>`).join("") : "<p>No viewing requests yet.</p>"}</section>`;
 }
 
 function renderS06() {

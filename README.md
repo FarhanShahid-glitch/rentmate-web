@@ -9,7 +9,7 @@ Run `python server.py` (Python 3.9+) and open http://127.0.0.1:8080. For trusted
 | Landlord | demo.landlord@rentmate.pk | RentMate2026 |
 | Tenant | demo.tenant@rentmate.pk | RentMate2026 |
 
-Other users must sign up. Landlords add a property from their dashboard. Tenants open its details under Available Rooms Near You, add an optional message and request a viewing. The owner accepts on their dashboard. Tenants see the accepted property, address and confirmation on their dashboard and Notifications page. Acceptance confirms a viewing appointment request, not a rental agreement.
+Other users must sign up. Landlords add a property from their dashboard. Tenants open its details under Available Rooms Near You, add an optional message and request a viewing. The owner can accept with an optional time or meeting message. Either participant can cancel a pending or accepted viewing. Tenants see the accepted property, address and confirmation on their dashboard and Notifications page. Acceptance confirms a viewing appointment request, not a rental agreement.
 
 ## Static demonstration
 

@@ -34,6 +34,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS listings(id TEXT PRIMARY KEY,owner TEXT,data TEXT);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,propertyId TEXT,owner TEXT,tenant TEXT,title TEXT,address TEXT,message TEXT,status TEXT, UNIQUE(propertyId,tenant));
         """)
+        if "reply" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
+            db.execute("ALTER TABLE requests ADD COLUMN reply TEXT DEFAULT ''")
         for email, name, role in [(DEMO,"Usman Malik","Landlord"),("demo.tenant@rentmate.pk","Sara Ahmed","Tenant")]:
             if not db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
                 add_user(db, email, name, role, "RentMate2026")
@@ -112,10 +114,15 @@ def handle(db, path, data, token):
             owner = DEMO
         else:
             raise Invalid("Property is no longer available.",404)
-        db.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?)",(secrets.token_hex(16),pid,owner,email,title,address,field(data,"message",500,False),"Pending"))
+        db.execute("DELETE FROM requests WHERE propertyId=? AND tenant=? AND status='Cancelled'", (pid,email))
+        db.execute("INSERT INTO requests(id,propertyId,owner,tenant,title,address,message,status) VALUES(?,?,?,?,?,?,?,?)",(secrets.token_hex(16),pid,owner,email,title,address,field(data,"message",500,False),"Pending"))
     elif path == "accept" and role == "Landlord":
-        if not db.execute("UPDATE requests SET status='Accepted' WHERE id=? AND owner=? AND status='Pending'",(field(data,"id",100),email)).rowcount:
+        if not db.execute("UPDATE requests SET status='Accepted',reply=? WHERE id=? AND owner=? AND status='Pending'",(field(data,"reply",500,False),field(data,"id",100),email)).rowcount:
             raise Invalid("No pending request available.",409)
+    elif path == "cancel":
+        column = "owner" if role == "Landlord" else "tenant"
+        if not db.execute("UPDATE requests SET status='Cancelled' WHERE id=? AND "+column+"=? AND status IN ('Pending','Accepted')",(field(data,"id",100),email)).rowcount:
+            raise Invalid("Request is no longer available to cancel.",409)
     else:
         raise Invalid("This action is unavailable for your account.",403)
     return {}
