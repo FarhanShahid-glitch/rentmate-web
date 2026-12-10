@@ -45,7 +45,7 @@ function getDefaultData() {
         distance: "0.8 km away",
         facilities: "Wi-Fi • AC • Attached Bath",
         rating: "★ 4.8 (24 reviews)",
-        image: "assets/room-1.jpg",
+        image: "room-1.webp",
         reviews: [
           { author: "Hira K.", text: "Bright, quiet street and very responsive landlord." },
           { author: "Zain M.", text: "Fast Wi-Fi and clean attached bath." },
@@ -58,7 +58,7 @@ function getDefaultData() {
         distance: "2.1 km away",
         facilities: "Wi-Fi • Study Desk • Laundry",
         rating: "★ 4.6 (18 reviews)",
-        image: "assets/room-2.jpg",
+        image: "room-2.webp",
         reviews: [
           { author: "Saad R.", text: "Great study setup for university students." },
         ],
@@ -70,7 +70,7 @@ function getDefaultData() {
         distance: "4.5 km away",
         facilities: "Wi-Fi • AC • Balcony • Parking",
         rating: "★ 4.9 (31 reviews)",
-        image: "assets/room-3.jpg",
+        image: "room-3.webp",
         reviews: [
           { author: "Amna S.", text: "Spacious balcony and dedicated parking." },
         ],
@@ -148,7 +148,7 @@ function getDefaultData() {
         totalRooms: 8,
         occupied: 6,
         status: "Active",
-        image: "assets/prop-1.jpg",
+        image: "prop-1.webp",
         rooms: [
           { name: "Room 1", tenant: "Sara Ahmed • Rs. 35,000/mo", status: "Occupied" },
           { name: "Room 2", tenant: "Available for rent • Rs. 32,000/mo", status: "Vacant" },
@@ -164,7 +164,7 @@ function getDefaultData() {
         totalRooms: 6,
         occupied: 5,
         status: "Active",
-        image: "assets/prop-2.jpg",
+        image: "prop-2.webp",
         rooms: [
           { name: "Room 7", tenant: "Bilal Khan • Rs. 28,000/mo", status: "Occupied" },
           { name: "Room 8", tenant: "Available for rent • Rs. 26,000/mo", status: "Vacant" },
@@ -178,7 +178,7 @@ function getDefaultData() {
         totalRooms: 4,
         occupied: 4,
         status: "Active",
-        image: "assets/prop-3.jpg",
+        image: "prop-3.webp",
         rooms: [{ name: "Room 2", tenant: "Zainab Ali • Rs. 42,000/mo", status: "Occupied" }],
       },
     ],
@@ -192,13 +192,14 @@ function getDefaultData() {
   };
 }
 
-let state = loadState();
+let account = null;
+let state = getDefaultData();
 let drawerOpen = false;
 let simulateError = new URLSearchParams(window.location.search).get("simulateError") === "1";
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY + ":" + account.email);
     return raw ? { ...getDefaultData(), ...JSON.parse(raw) } : getDefaultData();
   } catch {
     return getDefaultData();
@@ -207,9 +208,10 @@ function loadState() {
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (!account) return;
+    localStorage.setItem(STORAGE_KEY + ":" + account.email, JSON.stringify(state));
   } catch {
-    // ignore storage quota errors
+    showToast("Your changes could not be saved. Check available browser storage.");
   }
 }
 
@@ -366,6 +368,8 @@ function renderNav(type, active) {
 
 function confirmLogout() {
   confirmAction("Confirm Log Out", "Are you sure you want to log out of your RentMate account?", "Log Out", () => {
+    account = null;
+    state = getDefaultData();
     go("S01");
     showToast("You have been logged out.");
   }, true);
@@ -404,7 +408,7 @@ function renderS01() {
               <button type="button" class="btn btn-secondary" onclick="go('S03')">Login</button>
             </div>
           </div>
-          <img class="hero-img" src="assets/hero-apartment.jpg" alt="Modern residential apartment building" />
+          <img class="hero-img" src="hero-apartment.webp" alt="Modern residential apartment building" />
         </div>
       </section>
 
@@ -511,7 +515,7 @@ function renderAuth(mode) {
         <button type="button" class="link-btn" onclick="go('${isForgot ? "S03" : "S01"}')">&lt; Back</button>
         <div>
           <h1 style="font-size:32px;font-weight:700;color:var(--navy)">${isSignUp ? "Create an Account" : isForgot ? "Recover or Reset Password" : "Welcome Back"}</h1>
-          <p style="font-size:16px;color:var(--text-sec);margin-top:4px">${isSignUp ? "Join RentMate to manage rent, rooms, and maintenance." : isForgot ? "Enter your registered email and we will send a reset link." : mode === "S04" ? "Sign in to manage your properties and tenants." : "Sign in to your RentMate tenant portal."}</p>
+          <p style="font-size:16px;color:var(--text-sec);margin-top:4px">${isSignUp ? "Join RentMate to manage rent, rooms, and maintenance." : isForgot ? "Enter your email to check recovery options on this device." : mode === "S04" ? "Sign in to manage your properties and tenants." : "Sign in to your RentMate tenant portal."}</p>
         </div>
 
         ${!isForgot ? `
@@ -527,14 +531,14 @@ function renderAuth(mode) {
         ${isSignUp ? `
           <div class="field">
             <label class="field-label" for="auth-name">Full Name</label>
-            <input class="input" id="auth-name" placeholder="Enter your full name" value="${state.role === "Tenant" ? "Sara Ahmed" : "Usman Malik"}" oninput="validateAuthForm('${mode}')" />
+            <input class="input" id="auth-name" placeholder="Enter your full name" oninput="validateAuthForm('${mode}')" />
             <div class="field-error" id="err-name"></div>
           </div>
         ` : ""}
 
         <div class="field">
           <label class="field-label" for="auth-email">Email</label>
-          <input class="input" id="auth-email" type="email" placeholder="name@example.com" value="${mode === "S04" ? "usman.malik@rentmate.pk" : "sara.ahmed@rentmate.pk"}" oninput="validateAuthForm('${mode}')" />
+          <input class="input" id="auth-email" type="email" placeholder="name@example.com" oninput="validateAuthForm('${mode}')" />
           <div class="field-error" id="err-email"></div>
         </div>
 
@@ -542,7 +546,7 @@ function renderAuth(mode) {
           <div class="field">
             <label class="field-label" for="auth-pwd">Password</label>
             <div class="input-wrap">
-              <input class="input" id="auth-pwd" type="password" value="RentMate2026" oninput="validateAuthForm('${mode}')" />
+              <input class="input" id="auth-pwd" type="password" oninput="validateAuthForm('${mode}')" />
               <button type="button" class="pwd-toggle" onclick="togglePwd('auth-pwd', this)">Show</button>
             </div>
             <div class="field-error" id="err-pwd"></div>
@@ -551,7 +555,8 @@ function renderAuth(mode) {
 
         ${!isSignUp && !isForgot ? `<div><button type="button" class="link-btn" onclick="go('S05')">Recover or Reset password</button></div>` : ""}
 
-        <button type="submit" id="auth-submit" class="btn btn-primary btn-full">${isSignUp ? "Sign Up" : isForgot ? "Send Reset Link" : "Login"}</button>
+        <div id="auth-message" role="alert"></div>
+        <button type="submit" id="auth-submit" class="btn btn-primary btn-full">${isSignUp ? "Sign Up" : isForgot ? "Check recovery options" : "Login"}</button>
 
         <div style="text-align:center;font-size:14px;color:var(--text-sec)">
           ${isSignUp ? `<button type="button" class="link-btn" onclick="go('S03')">Already have an account? Login</button>` : isForgot ? `<button type="button" class="link-btn" onclick="go('S03')">Back to Log In</button>` : `<button type="button" class="link-btn" onclick="go('S02')">Don't have an account? Sign up</button>`}
@@ -561,20 +566,88 @@ function renderAuth(mode) {
   `;
 }
 
-function handleAuthSubmit(e, mode) {
-  e.preventDefault();
-  if (!validateAuthForm(mode)) return;
-  if (mode === "S05") {
-    showToast("Password reset link sent to your email.");
-    go("S03");
-    return;
+// IndexedDB enforces one normalized email across both roles and all tabs.
+async function accountRecord(email, registration) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open("rentmate-accounts", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("accounts", { keyPath: "email" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("accounts", registration ? "readwrite" : "readonly");
+      const store = tx.objectStore("accounts");
+      const request = registration ? store.add(registration) : store.get(email);
+      tx.oncomplete = () => resolve(registration || request.result);
+      tx.onabort = () => reject(tx.error || request.error);
+    });
+  } finally {
+    db.close();
   }
-  if (mode === "S04" || (mode === "S02" && state.role === "Landlord")) {
-    state.role = "Landlord";
-    go("S14");
-  } else {
-    state.role = "Tenant";
-    go("S06");
+}
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" }, key, 256);
+  return Array.from(new Uint8Array(bits), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function handleAuthSubmit(e, mode) {
+  e.preventDefault();
+  const form = e.currentTarget;
+  if (form.dataset.busy || !validateAuthForm(mode)) return;
+  const email = form.querySelector("#auth-email").value.trim().toLowerCase();
+  const password = form.querySelector("#auth-pwd")?.value;
+  const role = mode === "S02" ? state.role : mode === "S04" ? "Landlord" : "Tenant";
+  const message = form.querySelector("#auth-message");
+  const button = form.querySelector("#auth-submit");
+  form.dataset.busy = "1";
+  button.disabled = true;
+  message.textContent = "";
+  try {
+    let record = await accountRecord(email);
+    if (mode === "S02") {
+      if (record) {
+        message.textContent = "This email is already registered. Log in with your existing account.";
+        return;
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const name = form.querySelector("#auth-name").value.trim();
+      record = { email, role, name, salt, hash: await passwordHash(password, salt) };
+      await accountRecord(email, record);
+    } else if (!record) {
+      message.textContent = "No account is registered with this email on this device. Sign up first.";
+      return;
+    } else if (mode === "S05") {
+      message.textContent = "This standalone app has no email recovery service.";
+      return;
+    } else if (await passwordHash(password, record.salt) !== record.hash) {
+      message.textContent = "Incorrect password. Please try again.";
+      return;
+    } else if (record.role !== role) {
+      message.textContent = "Please use the " + record.role + " login.";
+      return;
+    }
+    if (!form.isConnected) return;
+    account = { email, role };
+    state = loadState();
+    state.role = role;
+    const profile = role === "Tenant" ? state.tenantUser : state.landlordUser;
+    if (profile.email !== email || !localStorage.getItem(STORAGE_KEY + ":" + email)) {
+      profile.name = record.name;
+      profile.initials = record.name.split(/\s+/).map(word => word[0]).slice(0, 2).join("").toUpperCase();
+    }
+    profile.email = email;
+    go(role === "Tenant" ? "S06" : "S14");
+  } catch (error) {
+    account = null;
+    message.textContent = error.name === "ConstraintError"
+      ? "This email is already registered. Log in with your existing account."
+      : "Unable to access account data. Allow browser storage and open RentMate on localhost or HTTPS, then try again.";
+  } finally {
+    delete form.dataset.busy;
+    if (form.isConnected) validateAuthForm(mode);
   }
 }
 
@@ -1068,7 +1141,7 @@ function saveProperty(e) {
     totalRooms: Number(document.getElementById("np-rooms").value),
     occupied: 0,
     status: "Active",
-    image: "assets/prop-1.jpg",
+    image: "prop-1.webp",
     rooms: [{ name: "Room 1", tenant: "Available for rent", status: "Vacant" }],
   });
   saveState();
@@ -1263,6 +1336,12 @@ function renderErrorPage() {
 }
 
 function render() {
+  const screenNumber = Number(state.screen.slice(1));
+  if (screenNumber >= 6) {
+    const requiredRole = screenNumber < 14 ? "Tenant" : "Landlord";
+    if (!account) state.screen = requiredRole === "Tenant" ? "S03" : "S04";
+    else if (account.role !== requiredRole) state.screen = account.role === "Tenant" ? "S06" : "S14";
+  }
   renderOfflineBanner();
   if (simulateError) {
     document.getElementById("app").innerHTML = `<div class="page-shell">${renderErrorPage()}</div>`;
